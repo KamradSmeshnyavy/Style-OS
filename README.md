@@ -2,15 +2,25 @@
 
 The application allows you to choose a style for your operating system.
 
-## First utility: link dotfiles into ~/.config
+## Dotfiles workflow utility
 
 Script: [scripts/link_dotfiles_to_config.py](scripts/link_dotfiles_to_config.py)
 
+Script supports:
+
+- interactive mode selection
+- original dotfiles -> `~/.config`
+- copied dotfiles + theme apply -> `~/.config`
+- app selection from discovered items (no manual typing required)
+- theme selection for copy mode (`catppuccin-mocha`, `tokyonight`)
+
 ### Usage
 
-- Default path search (`~/dotfiles`): `python3 scripts/link_dotfiles_to_config.py --force`
+- Interactive flow (recommended): `python3 scripts/link_dotfiles_to_config.py --force`
 
-- Custom dotfiles path: `python3 scripts/link_dotfiles_to_config.py --dotfiles-path ~/my-dotfiles --force`
+- Direct mode without prompts (original): `python3 scripts/link_dotfiles_to_config.py --source-mode original --apps nvim,ghostty --force`
+
+- Direct mode without prompts (copy + theme): `python3 scripts/link_dotfiles_to_config.py --source-mode copy --theme tokyonight --apps nvim,ghostty --force`
 
 - Dry run: `python3 scripts/link_dotfiles_to_config.py --dry-run`
 
