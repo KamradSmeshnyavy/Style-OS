@@ -12,9 +12,9 @@ import argparse
 import datetime as dt
 import os
 import platform
-import stat
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -43,6 +43,17 @@ CATPPUCCIN_ACCENTS = (
     "lavender",
 )
 
+# app name shown in UI/CLI -> source entry inside dotfiles root
+APP_SOURCE_PATHS: dict[str, str] = {
+    "ghostty": "ghostty",
+    "nvim": "nvim",
+    "sketchybar": "sketchybar",
+    "nushell": "nushell",
+    "television": "television",
+    "yazi": "yazi",
+    "zsh": "zshrc",
+}
+
 
 class Colors:
     INFO = "\033[38;2;166;227;161m"
@@ -65,7 +76,9 @@ def log_error(message: str) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Style-OS dotfiles workflow")
-    parser.add_argument("--cli", action="store_true", help="Use terminal prompts instead of GUI")
+    parser.add_argument(
+        "--cli", action="store_true", help="Use terminal prompts instead of GUI"
+    )
     parser.add_argument("--dotfiles-path", type=Path, default=None)
     parser.add_argument("--config-path", type=Path, default=DEFAULT_CONFIG_DIR)
     parser.add_argument("--backup-dir", type=Path, default=None)
@@ -77,8 +90,12 @@ def parse_args() -> argparse.Namespace:
         choices=[f"catppuccin-{f}" for f in CATPPUCCIN_FLAVORS],
         default=None,
     )
-    parser.add_argument("--accent", choices=CATPPUCCIN_ACCENTS, default="default")
-    parser.add_argument("--recreate-copy", action="store_true", help="Recreate copied_dotfiles from original")
+    parser.add_argument("--accent", choices=CATPPUCCIN_ACCENTS, default=None)
+    parser.add_argument(
+        "--recreate-copy",
+        action="store_true",
+        help="Recreate copied_dotfiles from original",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
     return parser.parse_args()
@@ -144,17 +161,17 @@ def apply_theme_nvim(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
 
     replacement_block = (
         "colorscheme = function()\n"
-        f"        vim.g.catppuccin_flavour = \"{flavor}\"\n"
-        f"        vim.g.style_os_catppuccin_accent = \"{accent}\"\n"
+        f'        vim.g.catppuccin_flavour = "{flavor}"\n'
+        f'        vim.g.style_os_catppuccin_accent = "{accent}"\n'
         "\n"
-        "        local ok_catppuccin, catppuccin = pcall(require, \"catppuccin\")\n"
+        '        local ok_catppuccin, catppuccin = pcall(require, "catppuccin")\n'
         "        if not ok_catppuccin then\n"
         "          return\n"
         "        end\n"
         "\n"
         "        local selected_accent = vim.g.style_os_catppuccin_accent\n"
-        "        if selected_accent and selected_accent ~= \"default\" then\n"
-        "          local ok_palettes, palettes = pcall(require, \"catppuccin.palettes\")\n"
+        '        if selected_accent and selected_accent ~= "default" then\n'
+        '          local ok_palettes, palettes = pcall(require, "catppuccin.palettes")\n'
         "          if ok_palettes then\n"
         "            local palette = palettes.get_palette(vim.g.catppuccin_flavour)\n"
         "            if palette and palette[selected_accent] then\n"
@@ -194,16 +211,199 @@ def apply_theme_nvim(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
     return changed_any
 
 
-THEME_APPLIERS: dict[str, Callable[[Path, str], bool]] = {
-    "ghostty": lambda path, theme_data: apply_theme_ghostty(path, theme_data.split(":", 1)[0]),
-    "nvim": lambda path, theme_data: apply_theme_nvim(path, theme_data.split(":", 1)[0], theme_data.split(":", 1)[1]),
+def apply_theme_sketchybar(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
+    del accent
+    settings_file = dotfiles_copy / "sketchybar" / "settings.lua"
+    return replace_file_regex(
+        settings_file,
+        r'^\s*THEME\s*=\s*"[^"]+"\s*$',
+        f'THEME = "catppuccin_{flavor}"',
+    )
+
+
+def apply_theme_nushell(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
+    del accent
+    config_file = dotfiles_copy / "nushell" / "config.nu"
+    if not config_file.exists() or not config_file.is_file():
+        return False
+
+    original = config_file.read_text(encoding="utf-8")
+    updated = original
+
+    # Replace any active theme source line (catppuccin or tokyo-night variants).
+    updated, count = re.subn(
+        r"^\s*source\s+\./themes/[a-z0-9_-]+\.nu\s*$",
+        f"source ./themes/catppuccin-{flavor}.nu",
+        updated,
+        flags=re.MULTILINE,
+    )
+
+    # If no active theme source was found, inject one near the end.
+    if count == 0:
+        updated = updated.rstrip() + f"\n\nsource ./themes/catppuccin-{flavor}.nu\n"
+
+    if updated == original:
+        return False
+
+    config_file.write_text(updated, encoding="utf-8")
+    return True
+
+
+def apply_theme_television(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
+    del flavor
+    del accent
+    config_file = dotfiles_copy / "television" / "config.toml"
+    return replace_file_regex(
+        config_file,
+        r'^\s*theme\s*=\s*"[^"]+"\s*$',
+        'theme = "catppuccin"',
+    )
+
+
+def apply_theme_zsh(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
+    zsh_file = dotfiles_copy / "zsh" / ".zshrc"
+    if not zsh_file.exists() or not zsh_file.is_file():
+        return False
+
+    content = zsh_file.read_text(encoding="utf-8")
+    content = re.sub(
+        r"^\s*export STYLE_OS_CATPPUCCIN_FLAVOR=.*$\n?", "", content, flags=re.MULTILINE
+    )
+    content = re.sub(
+        r"^\s*export STYLE_OS_CATPPUCCIN_ACCENT=.*$\n?", "", content, flags=re.MULTILINE
+    )
+
+    marker = "export SHELL=/bin/zsh"
+    insert = (
+        'export STYLE_OS_CATPPUCCIN_FLAVOR="' + flavor + '"\n'
+        'export STYLE_OS_CATPPUCCIN_ACCENT="' + accent + '"\n'
+    )
+    if marker in content:
+        updated = content.replace(marker, f"{marker}\n{insert}", 1)
+    else:
+        updated = insert + "\n" + content
+
+    if updated == zsh_file.read_text(encoding="utf-8"):
+        return False
+    zsh_file.write_text(updated, encoding="utf-8")
+    return True
+
+
+def apply_theme_yazi(dotfiles_copy: Path, flavor: str, accent: str) -> bool:
+    del accent
+    changed_any = False
+
+    theme_file = dotfiles_copy / "yazi" / "theme.toml"
+    init_file = dotfiles_copy / "yazi" / "init.lua"
+
+    changed_any |= replace_file_regex(
+        theme_file,
+        r'^\s*use\s*=\s*"catppuccin-[a-z]+"\s*$',
+        f'use = "catppuccin-{flavor}"',
+    )
+    changed_any |= replace_file_regex(
+        theme_file,
+        r'^\s*dark\s*=\s*"catppuccin-[a-z]+"\s*$',
+        f'dark = "catppuccin-{flavor}"',
+    )
+    changed_any |= replace_file_regex(
+        init_file,
+        r'require\("yatline-catppuccin"\):setup\("[a-z]+"\)',
+        f'require("yatline-catppuccin"):setup("{flavor}")',
+    )
+
+    return changed_any
+
+
+def _copy_missing_file(src: Path, dst: Path) -> bool:
+    if dst.exists() or dst.is_symlink() or not src.exists() or not src.is_file():
+        return False
+    shutil.copy2(src, dst)
+    return True
+
+
+def _copy_missing_dir(src: Path, dst: Path) -> bool:
+    if dst.exists() or dst.is_symlink() or not src.exists() or not src.is_dir():
+        return False
+    shutil.copytree(src, dst)
+    return True
+
+
+def generate_catppuccin_theme_assets(dotfiles_copy: Path) -> None:
+    # sketchybar: ensure catppuccin_<flavor>.lua exists for all flavors
+    sketchy_themes_dir = dotfiles_copy / "sketchybar" / "themes"
+    if sketchy_themes_dir.exists() and sketchy_themes_dir.is_dir():
+        for flavor in CATPPUCCIN_FLAVORS:
+            dst = sketchy_themes_dir / f"catppuccin_{flavor}.lua"
+            if dst.exists():
+                continue
+            base = sketchy_themes_dir / (
+                "catppuccin_latte.lua" if flavor == "latte" else "catppuccin_mocha.lua"
+            )
+            if _copy_missing_file(base, dst):
+                log_info(f"Generated sketchybar theme asset: {dst.name}")
+
+    # nushell: ensure themes/catppuccin-<flavor>.nu exists for all flavors
+    nushell_themes_dir = dotfiles_copy / "nushell" / "themes"
+    if nushell_themes_dir.exists() and nushell_themes_dir.is_dir():
+        for flavor in CATPPUCCIN_FLAVORS:
+            dst = nushell_themes_dir / f"catppuccin-{flavor}.nu"
+            if dst.exists():
+                continue
+            base = nushell_themes_dir / (
+                "catppuccin-latte.nu" if flavor == "latte" else "catppuccin-mocha.nu"
+            )
+            if _copy_missing_file(base, dst):
+                log_info(f"Generated nushell theme asset: {dst.name}")
+
+    # yazi: ensure flavors/catppuccin-<flavor>.yazi exists for all flavors
+    yazi_flavors_dir = dotfiles_copy / "yazi" / "flavors"
+    if yazi_flavors_dir.exists() and yazi_flavors_dir.is_dir():
+        for flavor in CATPPUCCIN_FLAVORS:
+            dst = yazi_flavors_dir / f"catppuccin-{flavor}.yazi"
+            if dst.exists():
+                continue
+
+            base = yazi_flavors_dir / "catppuccin-mocha.yazi"
+            if _copy_missing_dir(base, dst):
+                log_info(f"Generated yazi theme asset: {dst.name}")
+
+                # normalize internal flavor references
+                flavor_file = dst / "flavor.toml"
+                tmtheme_file = dst / "tmtheme.xml"
+                replace_file_regex(
+                    flavor_file,
+                    r"catppuccin-[a-z]+",
+                    f"catppuccin-{flavor}",
+                )
+                replace_file_regex(
+                    tmtheme_file,
+                    r"catppuccin-[a-z]+",
+                    f"catppuccin-{flavor}",
+                )
+                replace_file_regex(
+                    tmtheme_file,
+                    r"Catppuccin\s+[A-Za-z]+",
+                    f"Catppuccin {flavor.capitalize()}",
+                )
+
+
+THEME_APPLIERS: dict[str, Callable[[Path, str, str], bool]] = {
+    "ghostty": lambda path, flavor, accent: apply_theme_ghostty(path, flavor),
+    "nvim": apply_theme_nvim,
+    "sketchybar": apply_theme_sketchybar,
+    "nushell": apply_theme_nushell,
+    "television": apply_theme_television,
+    "yazi": apply_theme_yazi,
+    "zsh": apply_theme_zsh,
 }
 
 
 def discover_theme_supported_apps(dotfiles_dir: Path) -> list[str]:
     result: list[str] = []
     for app_name in sorted(THEME_APPLIERS):
-        entry = dotfiles_dir / app_name
+        source_name = APP_SOURCE_PATHS.get(app_name, app_name)
+        entry = dotfiles_dir / source_name
         if entry.exists() or entry.is_symlink():
             result.append(app_name)
     return result
@@ -231,7 +431,9 @@ def remove_path_safe(path: Path) -> bool:
         return False
 
 
-def ensure_working_copy(dotfiles_dir: Path, copy_path: Path, dry_run: bool, recreate: bool = False) -> Path:
+def ensure_working_copy(
+    dotfiles_dir: Path, copy_path: Path, dry_run: bool, recreate: bool = False
+) -> Path:
     copy_path = copy_path.expanduser().resolve()
     supported_apps = set(discover_theme_supported_apps(dotfiles_dir))
 
@@ -256,7 +458,7 @@ def ensure_working_copy(dotfiles_dir: Path, copy_path: Path, dry_run: bool, recr
         ensure_dir(copy_path.parent, dry_run=False)
         copy_path.mkdir(parents=True, exist_ok=True)
         for app_name in sorted(supported_apps):
-            src = dotfiles_dir / app_name
+            src = dotfiles_dir / APP_SOURCE_PATHS.get(app_name, app_name)
             dst = copy_path / app_name
             if src.is_dir():
                 shutil.copytree(src, dst)
@@ -269,7 +471,7 @@ def ensure_working_copy(dotfiles_dir: Path, copy_path: Path, dry_run: bool, recr
                 remove_path_safe(child)
 
         for app_name in sorted(supported_apps):
-            src = dotfiles_dir / app_name
+            src = dotfiles_dir / APP_SOURCE_PATHS.get(app_name, app_name)
             dst = copy_path / app_name
             if dst.exists() or dst.is_symlink():
                 continue
@@ -283,18 +485,31 @@ def ensure_working_copy(dotfiles_dir: Path, copy_path: Path, dry_run: bool, recr
     return copy_path
 
 
-def apply_theme_to_copy(dotfiles_copy: Path, selected_apps: list[str], theme: str, accent: str) -> None:
-    flavor = theme.replace("catppuccin-", "")
-    theme_data = f"{flavor}:{accent}"
+def apply_theme_to_copy(
+    dotfiles_copy: Path, selected_apps: list[str], theme: str, accent: str
+) -> None:
+    selected_flavor = theme.replace("catppuccin-", "")
+
+    def normalize_for_app(app_name: str, flavor: str, accent_name: str) -> tuple[str, str, str | None]:
+        if app_name in {"sketchybar", "television", "ghostty"} and accent_name != "default":
+            return flavor, "default", f"{app_name} does not use accent, accent ignored"
+
+        return flavor, accent_name, None
+
     for app in selected_apps:
         handler = THEME_APPLIERS.get(app)
         if handler is None:
             continue
-        changed = handler(dotfiles_copy, theme_data)
+
+        app_flavor, app_accent, note = normalize_for_app(app, selected_flavor, accent)
+        if note:
+            log_info(note)
+
+        changed = handler(dotfiles_copy, app_flavor, app_accent)
         if changed:
-            log_info(f"Тема {theme} ({accent}) применена для {app}")
+            log_info(f"Тема catppuccin-{app_flavor} ({app_accent}) применена для {app}")
         else:
-            log_warn(f"Не удалось изменить тему для {app}")
+            log_info(f"Тема для {app} уже актуальна или изменений не требуется")
 
 
 def is_same_symlink(destination: Path, source: Path) -> bool:
@@ -313,7 +528,9 @@ def backup_existing(destination: Path, backup_dir: Path, dry_run: bool) -> None:
         return
     ensure_dir(backup_dir, dry_run=False)
     if backup_path.exists() or backup_path.is_symlink():
-        backup_path = backup_dir / f"{destination.name}.{dt.datetime.now().strftime('%H%M%S')}"
+        backup_path = (
+            backup_dir / f"{destination.name}.{dt.datetime.now().strftime('%H%M%S')}"
+        )
     shutil.move(str(destination), str(backup_path))
     log_info(f"Backup created: {backup_path}")
 
@@ -378,12 +595,17 @@ def run_workflow(
     source_for_linking = dotfiles_dir
     created_copy: Path | None = None
     if source_mode == "copy":
-        source_for_linking = ensure_working_copy(dotfiles_dir, copy_path, dry_run, recreate=recreate_copy)
+        source_for_linking = ensure_working_copy(
+            dotfiles_dir, copy_path, dry_run, recreate=recreate_copy
+        )
         created_copy = source_for_linking
         if not dry_run:
+            generate_catppuccin_theme_assets(source_for_linking)
             apply_theme_to_copy(source_for_linking, apps, theme, accent)
         else:
-            log_info(f"[dry-run] theme apply skipped (theme: {theme}, accent: {accent})")
+            log_info(
+                f"[dry-run] theme apply skipped (theme: {theme}, accent: {accent})"
+            )
 
     log_info(f"Dotfiles source: {source_for_linking}")
     log_info(f"Config path:     {config_dir}")
@@ -441,20 +663,24 @@ def run_cli(args: argparse.Namespace) -> int:
         print("\nДоступные приложения (только с поддержкой тем):")
         for i, app in enumerate(supported_apps, start=1):
             print(f"  [{i}] {app}")
-        raw = input("Выбери по номерам (например: 1,2): ").strip()
-        try:
-            indexes = sorted({int(x.strip()) for x in raw.split(",") if x.strip()})
-            selected_apps = [supported_apps[i - 1] for i in indexes]
-        except Exception:
-            log_error("Неверный выбор приложений")
-            return 1
+        print("  [a] all")
+        raw = input("Выбери по номерам (например: 1,2) или a: ").strip().lower()
+        if raw == "a":
+            selected_apps = list(supported_apps)
+        else:
+            try:
+                indexes = sorted({int(x.strip()) for x in raw.split(",") if x.strip()})
+                selected_apps = [supported_apps[i - 1] for i in indexes]
+            except Exception:
+                log_error("Неверный выбор приложений")
+                return 1
 
     if not selected_apps:
         log_error("Нужно выбрать хотя бы одно приложение")
         return 1
 
     theme = args.theme or "catppuccin-mocha"
-    accent = args.accent
+    accent = args.accent or "default"
     if source_mode == "copy" and args.theme is None:
         print("\nCatppuccin flavor:")
         for i, f in enumerate(CATPPUCCIN_FLAVORS, start=1):
@@ -466,7 +692,7 @@ def run_cli(args: argparse.Namespace) -> int:
             log_error("Неверный выбор темы")
             return 1
 
-    if source_mode == "copy" and args.accent == "default":
+    if source_mode == "copy" and args.accent is None:
         print("\nCatppuccin accent:")
         for i, a in enumerate(CATPPUCCIN_ACCENTS, start=1):
             print(f"  [{i}] {a}")
@@ -540,7 +766,7 @@ def run_qt_gui(args: argparse.Namespace) -> int:
                 self.theme_combo.setCurrentText(args.theme)
             self.accent_combo = QComboBox()
             self.accent_combo.addItems(list(CATPPUCCIN_ACCENTS))
-            self.accent_combo.setCurrentText(args.accent)
+            self.accent_combo.setCurrentText(args.accent or "default")
 
             self.force_check = QCheckBox("Force (backup existing)")
             self.force_check.setChecked(args.force)
@@ -558,13 +784,17 @@ def run_qt_gui(args: argparse.Namespace) -> int:
                 self.mode_copy.setChecked(True)
 
             self.apps_list = QListWidget()
-            self.apps_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+            self.apps_list.setSelectionMode(
+                QAbstractItemView.SelectionMode.MultiSelection
+            )
             self.copy_result_label = QLabel("-")
             self._build_ui()
             self.refresh_apps()
 
         def _browse_folder(self, target: QLineEdit) -> None:
-            path = QFileDialog.getExistingDirectory(self, "Choose folder", target.text() or str(Path.home()))
+            path = QFileDialog.getExistingDirectory(
+                self, "Choose folder", target.text() or str(Path.home())
+            )
             if path:
                 target.setText(path)
 
@@ -695,7 +925,9 @@ def run_qt_gui(args: argparse.Namespace) -> int:
                 dotfiles_dir = Path(self.dotfiles_input.text()).expanduser().resolve()
                 copy_path = Path(self.copies_input.text()).expanduser().resolve()
                 if not dotfiles_dir.exists() or not dotfiles_dir.is_dir():
-                    QMessageBox.critical(self, "Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}")
+                    QMessageBox.critical(
+                        self, "Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}"
+                    )
                     return
 
                 ensure_working_copy(
@@ -705,7 +937,9 @@ def run_qt_gui(args: argparse.Namespace) -> int:
                     recreate=True,
                 )
                 self.copy_result_label.setText(str(copy_path))
-                QMessageBox.information(self, "Style-OS", f"Copy recreated:\n{copy_path}")
+                QMessageBox.information(
+                    self, "Style-OS", f"Copy recreated:\n{copy_path}"
+                )
             except Exception as error:
                 QMessageBox.critical(self, "Style-OS", str(error))
 
@@ -717,10 +951,14 @@ def run_qt_gui(args: argparse.Namespace) -> int:
                 selected_apps = self.selected_apps()
 
                 if not dotfiles_dir.exists() or not dotfiles_dir.is_dir():
-                    QMessageBox.critical(self, "Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}")
+                    QMessageBox.critical(
+                        self, "Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}"
+                    )
                     return
                 if not selected_apps:
-                    QMessageBox.critical(self, "Style-OS", "Выбери хотя бы одно приложение")
+                    QMessageBox.critical(
+                        self, "Style-OS", "Выбери хотя бы одно приложение"
+                    )
                     return
 
                 if self.source_mode() == "copy":
@@ -744,14 +982,18 @@ def run_qt_gui(args: argparse.Namespace) -> int:
                     accent=self.accent_combo.currentText(),
                     force=self.force_check.isChecked(),
                     dry_run=self.dry_run_check.isChecked(),
-                    backup_dir=args.backup_dir.expanduser().resolve() if args.backup_dir else None,
+                    backup_dir=args.backup_dir.expanduser().resolve()
+                    if args.backup_dir
+                    else None,
                     recreate_copy=False,
                 )
 
                 if created_copy:
                     self.copy_result_label.setText(str(created_copy))
 
-                QMessageBox.information(self, "Style-OS", f"Done. Created links: {linked_count}")
+                QMessageBox.information(
+                    self, "Style-OS", f"Done. Created links: {linked_count}"
+                )
             except Exception as error:
                 QMessageBox.critical(self, "Style-OS", str(error))
 
@@ -793,13 +1035,15 @@ def run_gui(args: argparse.Namespace) -> int:
     copies_var = tk.StringVar(value=str(args.copy_path.expanduser().resolve()))
     source_mode_var = tk.StringVar(value=args.source_mode or "copy")
     theme_var = tk.StringVar(value=args.theme or "catppuccin-mocha")
-    accent_var = tk.StringVar(value=args.accent)
+    accent_var = tk.StringVar(value=args.accent or "default")
     force_var = tk.BooleanVar(value=args.force)
     dry_run_var = tk.BooleanVar(value=args.dry_run)
     copy_result_var = tk.StringVar(value="")
 
     def browse_dir(target_var: tk.StringVar) -> None:
-        selected = filedialog.askdirectory(initialdir=target_var.get() or str(Path.home()))
+        selected = filedialog.askdirectory(
+            initialdir=target_var.get() or str(Path.home())
+        )
         if selected:
             target_var.set(selected)
 
@@ -809,25 +1053,43 @@ def run_gui(args: argparse.Namespace) -> int:
     ttk.Label(frame, text="Dotfiles path").pack(anchor=tk.W)
     row1 = ttk.Frame(frame)
     row1.pack(fill=tk.X, pady=(0, 8))
-    ttk.Entry(row1, textvariable=dotfiles_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
-    ttk.Button(row1, text="Browse", command=lambda: browse_dir(dotfiles_var)).pack(side=tk.LEFT, padx=(8, 0))
+    ttk.Entry(row1, textvariable=dotfiles_var).pack(
+        side=tk.LEFT, fill=tk.X, expand=True
+    )
+    ttk.Button(row1, text="Browse", command=lambda: browse_dir(dotfiles_var)).pack(
+        side=tk.LEFT, padx=(8, 0)
+    )
 
     ttk.Label(frame, text="Config path").pack(anchor=tk.W)
     row2 = ttk.Frame(frame)
     row2.pack(fill=tk.X, pady=(0, 8))
     ttk.Entry(row2, textvariable=config_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
-    ttk.Button(row2, text="Browse", command=lambda: browse_dir(config_var)).pack(side=tk.LEFT, padx=(8, 0))
+    ttk.Button(row2, text="Browse", command=lambda: browse_dir(config_var)).pack(
+        side=tk.LEFT, padx=(8, 0)
+    )
 
     ttk.Label(frame, text="Copy path (copied_dotfiles)").pack(anchor=tk.W)
     row3 = ttk.Frame(frame)
     row3.pack(fill=tk.X, pady=(0, 8))
     ttk.Entry(row3, textvariable=copies_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
-    ttk.Button(row3, text="Browse", command=lambda: browse_dir(copies_var)).pack(side=tk.LEFT, padx=(8, 0))
+    ttk.Button(row3, text="Browse", command=lambda: browse_dir(copies_var)).pack(
+        side=tk.LEFT, padx=(8, 0)
+    )
 
     mode_box = ttk.LabelFrame(frame, text="Source mode", padding=8)
     mode_box.pack(fill=tk.X, pady=(4, 8))
-    ttk.Radiobutton(mode_box, text="Original dotfiles -> ~/.config", variable=source_mode_var, value="original").pack(anchor=tk.W)
-    ttk.Radiobutton(mode_box, text="Copy + apply theme -> ~/.config", variable=source_mode_var, value="copy").pack(anchor=tk.W)
+    ttk.Radiobutton(
+        mode_box,
+        text="Original dotfiles -> ~/.config",
+        variable=source_mode_var,
+        value="original",
+    ).pack(anchor=tk.W)
+    ttk.Radiobutton(
+        mode_box,
+        text="Copy + apply theme -> ~/.config",
+        variable=source_mode_var,
+        value="copy",
+    ).pack(anchor=tk.W)
 
     ttk.Label(frame, text="Catppuccin theme").pack(anchor=tk.W)
     theme_combo = ttk.Combobox(
@@ -863,7 +1125,10 @@ def run_gui(args: argparse.Namespace) -> int:
         path = Path(dotfiles_var.get()).expanduser().resolve()
         apps = discover_theme_supported_apps(path) if path.exists() else []
         if not apps:
-            ttk.Label(apps_container, text="Нет приложений с поддержкой тем (сейчас: nvim, ghostty)").pack(anchor=tk.W)
+            ttk.Label(
+                apps_container,
+                text="Нет приложений с поддержкой тем (сейчас: nvim, ghostty)",
+            ).pack(anchor=tk.W)
             return
 
         for app in apps:
@@ -871,13 +1136,25 @@ def run_gui(args: argparse.Namespace) -> int:
             app_vars[app] = var
             ttk.Checkbutton(apps_container, text=app, variable=var).pack(anchor=tk.W)
 
+    def set_all_apps(selected: bool) -> None:
+        for var in app_vars.values():
+            var.set(selected)
+
     refresh_apps()
-    ttk.Button(frame, text="Refresh apps", command=refresh_apps).pack(anchor=tk.W, pady=(0, 8))
+    apps_actions = ttk.Frame(frame)
+    apps_actions.pack(anchor=tk.W, pady=(0, 8))
+    ttk.Button(apps_actions, text="Refresh apps", command=refresh_apps).pack(side=tk.LEFT)
+    ttk.Button(apps_actions, text="All", command=lambda: set_all_apps(True)).pack(side=tk.LEFT, padx=(8, 0))
+    ttk.Button(apps_actions, text="Clear", command=lambda: set_all_apps(False)).pack(side=tk.LEFT, padx=(8, 0))
 
     opts = ttk.Frame(frame)
     opts.pack(fill=tk.X, pady=(0, 8))
-    ttk.Checkbutton(opts, text="Force (backup existing)", variable=force_var).pack(side=tk.LEFT)
-    ttk.Checkbutton(opts, text="Dry run", variable=dry_run_var).pack(side=tk.LEFT, padx=(12, 0))
+    ttk.Checkbutton(opts, text="Force (backup existing)", variable=force_var).pack(
+        side=tk.LEFT
+    )
+    ttk.Checkbutton(opts, text="Dry run", variable=dry_run_var).pack(
+        side=tk.LEFT, padx=(12, 0)
+    )
 
     result_box = ttk.LabelFrame(frame, text="Last copy path", padding=8)
     result_box.pack(fill=tk.X, pady=(0, 8))
@@ -903,7 +1180,9 @@ def run_gui(args: argparse.Namespace) -> int:
             dotfiles_dir = Path(dotfiles_var.get()).expanduser().resolve()
             copy_path = Path(copies_var.get()).expanduser().resolve()
             if not dotfiles_dir.exists() or not dotfiles_dir.is_dir():
-                messagebox.showerror("Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}")
+                messagebox.showerror(
+                    "Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}"
+                )
                 return
             ensure_working_copy(
                 dotfiles_dir=dotfiles_dir,
@@ -926,7 +1205,9 @@ def run_gui(args: argparse.Namespace) -> int:
                 messagebox.showerror("Style-OS", "Выбери хотя бы одно приложение")
                 return
             if not dotfiles_dir.exists() or not dotfiles_dir.is_dir():
-                messagebox.showerror("Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}")
+                messagebox.showerror(
+                    "Style-OS", f"Dotfiles path не найден:\n{dotfiles_dir}"
+                )
                 return
 
             if source_mode_var.get() == "copy":
@@ -960,31 +1241,41 @@ def run_gui(args: argparse.Namespace) -> int:
     actions = ttk.Frame(frame)
     actions.pack(fill=tk.X)
     ttk.Button(actions, text="Run", command=run_action).pack(side=tk.LEFT)
-    ttk.Button(actions, text="Create/Recreate copy", command=recreate_copy).pack(side=tk.LEFT, padx=(8, 0))
-    ttk.Button(actions, text="Open copy folder", command=open_copy_folder).pack(side=tk.LEFT, padx=(8, 0))
-    ttk.Button(actions, text="Open project copies", command=open_project_copies_folder).pack(side=tk.LEFT, padx=(8, 0))
+    ttk.Button(actions, text="Create/Recreate copy", command=recreate_copy).pack(
+        side=tk.LEFT, padx=(8, 0)
+    )
+    ttk.Button(actions, text="Open copy folder", command=open_copy_folder).pack(
+        side=tk.LEFT, padx=(8, 0)
+    )
+    ttk.Button(
+        actions, text="Open project copies", command=open_project_copies_folder
+    ).pack(side=tk.LEFT, padx=(8, 0))
 
     root.mainloop()
     return 0
 
 
 def _osascript(script: str) -> str:
-    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["osascript", "-e", script], capture_output=True, text=True, check=False
+    )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "osascript failed")
     return result.stdout.strip()
 
 
-def _choose_from_list(items: list[str], prompt: str, multiple: bool = False) -> list[str]:
+def _choose_from_list(
+    items: list[str], prompt: str, multiple: bool = False
+) -> list[str]:
     quoted_items = ", ".join(f'"{item}"' for item in items)
     multiple_flag = "true" if multiple else "false"
     script = (
         f"set selectedItems to choose from list {{{quoted_items}}} "
-        f"with prompt \"{prompt}\" with multiple selections allowed {multiple_flag}\n"
+        f'with prompt "{prompt}" with multiple selections allowed {multiple_flag}\n'
         "if selectedItems is false then\n"
-        "  return \"\"\n"
+        '  return ""\n'
         "end if\n"
-        "set AppleScript's text item delimiters to \"|||\"\n"
+        'set AppleScript\'s text item delimiters to "|||"\n'
         "return selectedItems as text"
     )
     raw = _osascript(script)
@@ -997,10 +1288,10 @@ def _choose_folder(default_path: Path, prompt: str) -> Path | None:
     escaped_prompt = prompt.replace('"', '\\"')
     script = (
         "try\n"
-        f"  set chosenFolder to choose folder with prompt \"{escaped_prompt}\" default location POSIX file \"{str(default_path)}\"\n"
+        f'  set chosenFolder to choose folder with prompt "{escaped_prompt}" default location POSIX file "{str(default_path)}"\n'
         "  return POSIX path of chosenFolder\n"
         "on error number -128\n"
-        "  return \"\"\n"
+        '  return ""\n'
         "end try"
     )
     raw = _osascript(script)
@@ -1020,12 +1311,16 @@ def run_macos_dialog_ui(args: argparse.Namespace) -> int:
         log_warn("Cancelled")
         return 1
 
-    config_dir = _choose_folder(args.config_path.expanduser().resolve(), "Выбери папку ~/.config")
+    config_dir = _choose_folder(
+        args.config_path.expanduser().resolve(), "Выбери папку ~/.config"
+    )
     if config_dir is None:
         log_warn("Cancelled")
         return 1
 
-    copy_path = _choose_folder(args.copy_path.expanduser().resolve(), "Выбери папку copied_dotfiles")
+    copy_path = _choose_folder(
+        args.copy_path.expanduser().resolve(), "Выбери папку copied_dotfiles"
+    )
     if copy_path is None:
         log_warn("Cancelled")
         return 1
@@ -1045,13 +1340,15 @@ def run_macos_dialog_ui(args: argparse.Namespace) -> int:
         return 1
     source_mode = source_mode_pick[0]
 
-    selected_apps = _choose_from_list(supported_apps, "Выбери приложения", multiple=True)
+    selected_apps = _choose_from_list(
+        supported_apps, "Выбери приложения", multiple=True
+    )
     if not selected_apps:
         log_warn("Нужно выбрать хотя бы одно приложение")
         return 1
 
     theme = args.theme or "catppuccin-mocha"
-    accent = args.accent
+    accent = args.accent or "default"
     if source_mode == "copy" and args.theme is None:
         theme_pick = _choose_from_list(
             [f"catppuccin-{f}" for f in CATPPUCCIN_FLAVORS],
@@ -1063,8 +1360,10 @@ def run_macos_dialog_ui(args: argparse.Namespace) -> int:
             return 1
         theme = theme_pick[0]
 
-    if source_mode == "copy" and args.accent == "default":
-        accent_pick = _choose_from_list(list(CATPPUCCIN_ACCENTS), "Выбери Catppuccin accent", multiple=False)
+    if source_mode == "copy" and args.accent is None:
+        accent_pick = _choose_from_list(
+            list(CATPPUCCIN_ACCENTS), "Выбери Catppuccin accent", multiple=False
+        )
         if accent_pick:
             accent = accent_pick[0]
 

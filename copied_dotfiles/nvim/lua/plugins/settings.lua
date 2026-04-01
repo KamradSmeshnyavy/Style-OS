@@ -3,32 +3,7 @@ return {
     "LazyVim/LazyVim",
     opts = {
       colorscheme = function()
-        vim.g.catppuccin_flavour = "mocha"
-        vim.g.style_os_catppuccin_accent = "pink"
-
-        local ok_catppuccin, catppuccin = pcall(require, "catppuccin")
-        if not ok_catppuccin then
-          return
-        end
-
-        local selected_accent = vim.g.style_os_catppuccin_accent
-        if selected_accent and selected_accent ~= "default" then
-          local ok_palettes, palettes = pcall(require, "catppuccin.palettes")
-          if ok_palettes then
-            local palette = palettes.get_palette(vim.g.catppuccin_flavour)
-            if palette and palette[selected_accent] then
-              catppuccin.setup({
-                color_overrides = {
-                  [vim.g.catppuccin_flavour] = {
-                    mauve = palette[selected_accent],
-                  },
-                },
-              })
-            end
-          end
-        end
-
-        catppuccin.load()
+        require("catppuccin").load()
       end,
     },
   },

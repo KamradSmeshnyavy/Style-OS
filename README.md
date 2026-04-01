@@ -12,11 +12,13 @@ Script supports:
 - mode selection
 - original dotfiles -> `~/.config`
 - copied dotfiles + theme apply -> `~/.config`
-- app selection only for apps with style support (currently `nvim`, `ghostty`)
+- app selection only for apps with style support (currently `nvim`, `ghostty`, `sketchybar`, `zsh`, `nushell`, `television`, `yazi`)
 - Catppuccin flavors only: `latte`, `frappe`, `macchiato`, `mocha`
 - Catppuccin accent choice: `default`, `pink`, `blue`, etc.
 - one persistent copy folder: `copied_dotfiles` in project root
 - `copied_dotfiles` contains only style-supported apps
+- app-specific auto-adjustments (accent ignored where unsupported)
+- auto-generation of missing Catppuccin flavor assets for supported apps in `copied_dotfiles`
 - confirmation prompt before apply+link in copy mode
 - GUI button to recreate copy from original dotfiles
 
